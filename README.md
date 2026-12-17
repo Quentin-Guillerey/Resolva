@@ -1,84 +1,92 @@
-# CSR Automation Toolkit
+[![CI](https://github.com/Quentin-Guillerey/Resolva/actions/workflows/main.yml/badge.svg)](https://github.com/Quentin-Guillerey/Resolva/actions/workflows/main.yml)
 
-AI-Augmented Service Delivery Prototype
+**A self-maintaining, audit-ready, cross-departmental knowledge base (prototype).**
 
-Built by Quentin Guillerey, bilingual FR/EN
+Resolva turns resolved support tickets into a shared, plain-English knowledge
+base that every department can read, with an audit trail written for each entry
+as it's created. It reads from the ticketing system only and never writes back,
+so the source data stays clean.
 
-## The problem
+> **Status: working prototype / portfolio demo.** The demo data is synthetic and
+> sanitized. No production deployment, no measured outcomes, no performance
+> claims. Items marked *roadmap* below are not built yet.
 
-In high-volume customer contact operations, I repeatedly saw agents spend most of their day on manual triage and copy-paste work, with no standardized response system, no audit trail, and no automatic routing for follow-up tasks.
+---
 
-This repository is my own answer to that problem. It was built on personal time and personal hardware, ships with a generic brand-agnostic response library, contains no client data, and is not deployed on any account.
+## What it does, in plain terms
 
-## What it does
+A ticket gets resolved somewhere in the business. Resolva takes that resolved
+ticket and:
 
-| Component | What it does |
-| --- | --- |
-| Tkinter GUI | Desktop app for non-technical operators. No command line, no IT dependency. Includes a one-time setup screen (or "Skip, use offline mode") so each user can configure their own optional integrations. |
-| Keyword classifier with AI fallback | Rule-based matching as the primary engine: whole-word, case-insensitive, suffix-tolerant (including doubled-consonant inflections, so cancel matches both canceled and cancelled), first-match-wins. Optional AI fallback for unmatched queries asks the model to select one known entry ID from the catalogue, so the result is a lookup rather than a second keyword guess. Anything outside the catalogue is rejected. Currently covers 40 generic response entries as a proof of concept. |
-| External response library | All response content lives in responses.json, seeded to each user's config folder on first run. The library grows continuously: edit the JSON, click "Reload Responses," no rebuild, no restart, no redistribution. |
-| Validation loop | Generate and Send are two separate steps. The suggested response is fully editable before the agent commits it, and nothing is logged or alerted until "Send & Log." |
-| Local CSV audit log | Primary logging method, zero setup. Records the suggested response, the final (agent-approved) response, an auto-computed "Was Edited" flag, and both the matched entry ID and its category, plus timestamp, contact, follow-up flag, status, assignment, and resolution notes. This is the pilot's evidence base: it shows exactly which entries are weak, not just which broad category. |
-| Slack alerting (optional) | The agent-approved final response triggers a notification if configured. High-priority items are flagged [FOLLOW-UP NEEDED] for manual escalation (Asana/Zapier routing planned, not yet wired in). |
-| Google Sheets audit log (optional) | Mirrors interactions to a shared Sheet for team-wide visibility, if configured. Additive to the CSV log, not a replacement. |
+1. **Strips the identity.** The customer's CRM id is converted into an internal
+   6-digit account number and the CRM id is thrown away. The same customer
+   always maps to the same number, but the number can't be turned back into
+   anything the CRM would recognize, so a leak of the knowledge base exposes
+   nothing actionable.
+2. **Reads and sorts it.** A rule-based classifier tags the entry with a
+   department and a sensitivity level (routine, cross-departmental, management,
+   or legal). If the rules can't tell and you've added a Claude key, Claude is
+   asked for a second opinion.
+3. **Rewrites it for everyone.** Claude summarizes the problem and the
+   resolution into plain English any department can follow, and translates if
+   the source was in another language. The **original record is kept attached**
+   in its own language. The summary is a shared layer on top, not a replacement.
+4. **Decides who signs off.**
+   - **Auto-publish:** only for IT-closed, routine tickets with no further
+     interaction. Straight into the knowledge base, with an automatic audit row.
+   - **SME review:** anything cross-departmental, management-involved, or
+     legal-adjacent waits in a queue for a department expert to check and
+     approve. **Every legal-touching case is reviewed, no exceptions.**
+5. **Logs it.** An append-only CSV audit row is written the moment an entry is
+   decided (auto-published, SME-approved, or SME-rejected), recording ticket number, date,
+   sanitized account, description, resolution, time to resolve, stakeholders,
+   whether validation was auto or manual, and comments.
 
-## Audit integrity
+The point of the prototype is to prove this whole loop end-to-end, at small
+scale, with honest seams where a real deployment would go further.
 
-The log is the product. These are guarantees, each covered by a test in tests/:
+---
 
-- **Formula injection is neutralized.** A query beginning =, +, -, or @ is escaped before it is written, so an audit log opened in Excel or Sheets cannot execute it.
-- **Schema mismatches are never mixed.** Before any write, the existing log's full header is compared against the current schema. On mismatch the old file is rotated out. If rotation fails, most commonly because the CSV is open in Excel, the write is aborted and reported, rather than appending new columns to an old-schema file.
-- **Nothing fails silently.** The packaged build has no console, so every failure is written to csr_errors.log in the user's config folder and surfaced in the app's status bar. A dead Slack webhook or an expired Sheets credential is visible, not swallowed.
-- **Network calls run off the UI thread.** Slack and Sheets are dispatched on a background thread so a slow or unreachable endpoint never freezes the window. The CSV write stays synchronous, because its result determines whether the interaction was recorded at all.
-
-## Stack
-
-Python · Tkinter · CSV · pytest · optional: OpenAI API, Slack Webhooks, Google Sheets API · packaging: PyInstaller
-
-## Tests
+## Run the web version (for the demo)
 
 ```
-pip install -r requirements-dev.txt
-pytest -q
+pip install -r requirements.txt
+python app.py
 ```
 
-The suite runs fully offline, with no network, no API keys, and no display. It enforces the audit-integrity guarantees above, the documented keyword-matching behaviour, and a no-shadowed-keywords invariant over the shipped library (no entry may silently swallow a later entry's trigger phrase, which is the failure mode that kills rule-based classifiers as they grow). Config and log paths are redirected to a temp directory, so running the tests never touches a real audit log.
+Open <http://127.0.0.1:5000>, click **Ingest → Load demo tickets**, then look at
+the **Knowledge base**, **Review queue**, and **Audit log** tabs.
 
-## Status
+The web version exists so multiple departments could open it at once during a
+demo. (Real multi-user accounts and login are *roadmap*. Right now the SME's
+name on the review screen is typed in, not verified.)
 
-Working prototype, validated on real hardware but not deployed in production. The full flow, covering classification, editable response validation, suggested-vs-final audit logging, and optional alerting and AI fallback, has been runtime-tested both from source and as a packaged standalone Windows executable (no Python install required, see PACKAGING.md). Current scale is 40 generic, brand-agnostic response entries.
+## Build the desktop version (same codebase)
 
-No performance claims are made. Measurement comes after the pilot, from the audit log, not from estimates.
+The packaged build wraps the exact same app in a launcher that starts the server
+and opens your browser, so a non-technical teammate just double-clicks an icon,
+with no Python needed on their machine.
 
-Next phase: a pilot with a small group of operators, then scale the library toward a full operational query taxonomy (see the companion query library), driven by what the audit data shows rather than assumptions.
+```
+pip install pyinstaller
+pyinstaller resolva.spec
+```
 
-## Why I built it
+Output: `dist/Resolva` (a single executable). Build it on the operating system
+you want to ship to. PyInstaller doesn't cross-compile, so build the Windows
+`.exe` on Windows. (Same antivirus/SmartScreen caveats apply to an unsigned
+internal build; check with IT before wide rollout.)
 
-When I see a structural gap in an operation, I would rather scope and prototype a solution than wait for budget approval or a specialist. The goal here was minimum viable, extensible, and auditable from day one: prove the architecture before investing in scale.
+**Verified:** built and run end-to-end on Windows 10 (Python 3.14,
+PyInstaller 6.21). The full demo walkthrough passed on the packaged build.
 
-## Roadmap
+**Notes for demo use:**
 
-- [x] Add per-user setup screen and local config (no .env file required)
-- [x] Externalize the response library (responses.json) with in-app reload, so content grows without rebuilds
-- [x] Add a validation loop: editable suggested responses, with suggested-vs-final and "Was Edited" captured in the audit log
-- [x] Package as a standalone executable (no Python install required) for non-technical rollout, see PACKAGING.md
-- [x] Harden the audit log: formula-injection escaping, schema-mismatch rotation with abort-on-failure, persistent error log, non-blocking integrations
-- [x] Log the matched entry ID alongside its category, so pilot data identifies the specific weak entry
-- [x] Offline test suite in CI covering the classifier and the audit-log guarantees
-- [ ] Pilot with a small group of operators; review the audit log for misclassified queries and heavily edited responses
-- [ ] Fold pilot findings back into the response library and keyword rules
-- [ ] Expand classifier coverage toward a full, brand-agnostic query taxonomy
-- [ ] Wire up Asana/Zapier auto-routing for flagged follow-ups
-- [ ] Capture customer contact details in the GUI to populate the audit log's reserved contact column
-- [ ] Measure real performance once deployed: time saved, escalation rate, audit coverage
-
-## Related projects
-
-- **AISCORE:** QA scoring engine for contact-center interactions. FastAPI and PostgreSQL, weighted rubric scoring, with every criterion classified as rule-based, model-based, or not automatable, and human override on compliance.
-- **Resolva:** self-maintaining knowledge base that converts resolved support tickets into structured institutional knowledge. Claude API, Flask, SQLite, with SME review workflows and audit logs.
-
-## About me
-
-Operations and customer success manager with over a decade across regulated financial services and BPO customer operations.
-
-LinkedIn: linkedin.com/in/quentin-guillerey
+- The browser **is** the interface: the app has no window of its own. The
+  executable starts a local server silently and opens your default browser.
+- Closing the browser tab does **not** stop the app; end the Resolva process in
+  Task Manager when you're done. (An in-app Quit button is *roadmap*.)
+- Double-clicking the executable again starts a second instance on another
+  port. (A single-instance guard is *roadmap*.)
+- If port 5000 is taken (by another app, or macOS AirPlay), the launcher picks
+  a free port automatically and opens the browser there.
